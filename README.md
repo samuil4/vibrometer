@@ -1,11 +1,12 @@
 # ESP8266 Vibration Meter
 
-WiFi-connected vibration monitor built on a LoLin NodeMCU V3 (ESP8266) and a piezo sensor. It burst-samples vibration, estimates frequency in the **22–36 Hz** band, and reports amplitude in standard units (g and mm/s) through a live web dashboard.
+WiFi-connected vibration monitor built on a LoLin NodeMCU V3 (ESP8266) and a piezo sensor. It burst-samples vibration, estimates the dominant frequency, and reports amplitude in standard units (g and mm/s) through a live web dashboard. Frequencies in the **22–36 Hz** target band are highlighted; readings outside that band are still shown.
 
 ## Features
 
 - **Live web UI** with Chart.js graph (RMS acceleration in g)
-- **Frequency detection** via Goertzel analysis (1 kHz sampling, 512-sample windows)
+- **Frequency detection** via Goertzel analysis (1 kHz sampling, 512-sample windows); scans 18–40 Hz, highlights 22–36 Hz target band
+- **Out-of-band display** — frequency and velocity shown even outside the target band (marked with `*` in the UI)
 - **Standard vibration units**: RMS and peak acceleration (g), velocity (mm/s)
 - **JSON API** at `/data` for integration with other tools
 - **Configurable threshold** and chart scaling from the browser
@@ -55,8 +56,10 @@ The dashboard shows:
 |---------|-------------|
 | RMS (g) | Root-mean-square acceleration |
 | Peak (g) | Maximum absolute acceleration in the sample window |
-| Freq (Hz) | Dominant frequency when in the 22–36 Hz band |
-| Vel (mm/s) | Velocity derived from RMS acceleration and frequency |
+| Freq (Hz) | Dominant frequency from the scan range (18–40 Hz); values outside 22–36 Hz appear in orange with `*` |
+| Vel (mm/s) | Velocity derived from RMS acceleration and detected frequency; also marked `*` when out of band |
+
+The info bar shows `* = outside band` for the 22–36 Hz target range.
 
 Controls:
 
@@ -86,11 +89,25 @@ Returns the latest analysis as JSON:
 |-------|-------------|
 | `rms_g` | RMS acceleration in g |
 | `peak_g` | Peak acceleration in g |
-| `frequency_hz` | Detected dominant frequency (Hz) |
-| `velocity_mm_s` | RMS velocity in mm/s (only meaningful when `freq_valid` is true) |
-| `freq_valid` | `true` when a peak was found in the 22–36 Hz band |
+| `frequency_hz` | Detected dominant frequency (Hz); `0` when signal is below noise floor |
+| `velocity_mm_s` | RMS velocity in mm/s, computed from detected frequency |
+| `freq_valid` | `true` when the detected peak falls in the 22–36 Hz target band |
 | `adc_rms` | Raw RMS in ADC counts (for debugging) |
 | `value` | Same as `rms_g` (legacy field for chart compatibility) |
+
+Example with an out-of-band peak:
+
+```json
+{
+  "value": 0.1234,
+  "rms_g": 0.1234,
+  "peak_g": 0.3500,
+  "frequency_hz": 19.0,
+  "velocity_mm_s": 2.10,
+  "adc_rms": 12.5,
+  "freq_valid": false
+}
+```
 
 ### `GET /whoami`
 
@@ -121,7 +138,7 @@ These defines at the top of `vibrometer.ino` can be tuned:
 |--------|---------|---------|
 | `SAMPLE_RATE_HZ` | 1000 | ADC sample rate during burst capture |
 | `SAMPLE_COUNT` | 512 | Samples per analysis window (~0.5 s) |
-| `FREQ_REPORT_MIN` / `FREQ_REPORT_MAX` | 22 / 36 | Frequency band reported to the UI |
+| `FREQ_REPORT_MIN` / `FREQ_REPORT_MAX` | 22 / 36 | Target band — sets `freq_valid` and UI highlighting |
 | `FREQ_SCAN_MIN` / `FREQ_SCAN_MAX` | 18 / 40 | Range searched for the dominant peak |
 | `MIN_RMS_ADC` | 3 | Noise floor — ignore readings below this RMS (ADC counts) |
 
@@ -133,7 +150,10 @@ At 115200 baud, each analysis cycle prints:
 
 ```
 rms=0.123g peak=0.350g freq=28.0Hz vel=1.42mm/s valid=1
+rms=0.120g peak=0.340g freq=19.0Hz vel=2.10mm/s valid=0
 ```
+
+`valid=1` means the peak is in the 22–36 Hz target band; `valid=0` means a frequency was detected but is outside that band.
 
 ## License
 

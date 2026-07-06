@@ -1,7 +1,7 @@
 /*
   ESP8266 Vibration Meter with Web UI (live chart)
   - Hardware: LoLin NodeMCU V3 (ESP8266) + piezo on A0 (with protection resistor/divider)
-  - Burst-samples at 1 kHz, measures 22-36 Hz band + RMS acceleration (g) and velocity (mm/s)
+  - Burst-samples at 1 kHz, detects dominant frequency + RMS acceleration (g) and velocity (mm/s)
   - Serves a webpage at / with live graph (Chart.js) and JSON endpoint /data
 */
 
@@ -14,7 +14,7 @@
 #define SAMPLE_COUNT       512
 #define ANALYSIS_INTERVAL_MS 600
 
-// Frequency scan range (Hz) — report only when peak falls in 22-36 Hz
+// Frequency scan range (Hz); freq_valid when peak falls in target band (22-36 Hz)
 #define FREQ_SCAN_MIN      18.0f
 #define FREQ_SCAN_MAX      40.0f
 #define FREQ_SCAN_STEP     1.0f
@@ -145,9 +145,10 @@ void analyzeVibration() {
     }
   }
 
-  if (bestFreq >= FREQ_REPORT_MIN && bestFreq <= FREQ_REPORT_MAX) {
+  if (bestFreq > 0.0f) {
     latest.frequency_hz = bestFreq;
-    latest.freq_valid = true;
+    latest.freq_valid =
+      (bestFreq >= FREQ_REPORT_MIN && bestFreq <= FREQ_REPORT_MAX);
     latest.velocity_mm_s =
       (latest.rms_g * 9.81f * 1000.0f) / (2.0f * PI * bestFreq);
   }
@@ -179,6 +180,7 @@ void handleRoot(){
   server.sendContent(F("    #controls input{width:70px}\n"));
   server.sendContent(F("    #chart-container{flex:1;min-height:0;position:relative}\n"));
   server.sendContent(F("    canvas{max-width:100%;max-height:100%}\n"));
+  server.sendContent(F("    .out-of-band{color:#b45309;font-style:italic}\n"));
   server.sendContent(F("  </style>\n"));
   server.sendContent(F("</head>\n"));
 
@@ -192,7 +194,7 @@ void handleRoot(){
   server.sendContent(F("    Max RMS: <span id=\"maxValue\">-</span> g\n"));
   server.sendContent(F("    <button id=\"resetMax\" style=\"font-size:10px;padding:2px 6px\">Reset</button>\n"));
   server.sendContent(F("  </div>\n"));
-  server.sendContent(F("  <div id=\"info\">IP: <span id=\"ip\">-</span> &middot; Target band 22&ndash;36 Hz &middot; 1 kHz burst sampling</div>\n"));
+  server.sendContent(F("  <div id=\"info\">IP: <span id=\"ip\">-</span> &middot; Target band 22&ndash;36 Hz &middot; <span class=\"out-of-band\">*</span> = outside band &middot; 1 kHz burst sampling</div>\n"));
   server.sendContent(F("  <div id=\"controls\">\n"));
   server.sendContent(F("    <label>Poll (ms): <input id=\"interval\" type=\"number\" value=\"300\" min=\"100\" step=\"50\"></label>\n"));
   server.sendContent(F("    <label>Threshold (g): <input id=\"threshold\" type=\"number\" value=\"0.05\" min=\"0\" step=\"0.01\"></label>\n"));
@@ -245,8 +247,20 @@ void handleRoot(){
   server.sendContent(F("    updateChart(rms);\n"));
   server.sendContent(F("    document.getElementById('rmsValue').innerText = fmt(rms, 3);\n"));
   server.sendContent(F("    document.getElementById('peakValue').innerText = fmt(j.peak_g, 3);\n"));
-  server.sendContent(F("    document.getElementById('freqValue').innerText = j.freq_valid ? fmt(j.frequency_hz, 1) : '-';\n"));
-  server.sendContent(F("    document.getElementById('velValue').innerText = j.freq_valid ? fmt(j.velocity_mm_s, 2) : '-';\n"));
+  server.sendContent(F("    const freqEl = document.getElementById('freqValue');\n"));
+  server.sendContent(F("    const velEl = document.getElementById('velValue');\n"));
+  server.sendContent(F("    if (Number(j.frequency_hz) > 0) {\n"));
+  server.sendContent(F("      const ob = !j.freq_valid;\n"));
+  server.sendContent(F("      freqEl.innerText = fmt(j.frequency_hz, 1) + (ob ? ' *' : '');\n"));
+  server.sendContent(F("      velEl.innerText = fmt(j.velocity_mm_s, 2) + (ob ? ' *' : '');\n"));
+  server.sendContent(F("      freqEl.className = ob ? 'out-of-band' : '';\n"));
+  server.sendContent(F("      velEl.className = ob ? 'out-of-band' : '';\n"));
+  server.sendContent(F("    } else {\n"));
+  server.sendContent(F("      freqEl.innerText = '-';\n"));
+  server.sendContent(F("      velEl.innerText = '-';\n"));
+  server.sendContent(F("      freqEl.className = '';\n"));
+  server.sendContent(F("      velEl.className = '';\n"));
+  server.sendContent(F("    }\n"));
   server.sendContent(F("    if (rms > maxRmsG) {\n"));
   server.sendContent(F("      maxRmsG = rms;\n"));
   server.sendContent(F("      document.getElementById('maxValue').innerText = fmt(maxRmsG, 3);\n"));
@@ -273,7 +287,10 @@ void handleRoot(){
   server.sendContent(F("  const s = document.getElementById('status');\n"));
   server.sendContent(F("  if (rms >= threshold) {\n"));
   server.sendContent(F("  let msg = 'Vibration! ' + fmt(rms, 3) + ' g';\n"));
-  server.sendContent(F("    if (j.freq_valid) msg += ' @ ' + fmt(j.frequency_hz, 1) + ' Hz';\n"));
+  server.sendContent(F("    if (Number(j.frequency_hz) > 0) {\n"));
+  server.sendContent(F("      msg += ' @ ' + fmt(j.frequency_hz, 1) + ' Hz';\n"));
+  server.sendContent(F("      if (!j.freq_valid) msg += ' (out of band)';\n"));
+  server.sendContent(F("    }\n"));
   server.sendContent(F("    s.innerText = msg;\n"));
   server.sendContent(F("  } else {\n"));
   server.sendContent(F("    s.innerText = '';\n"));
